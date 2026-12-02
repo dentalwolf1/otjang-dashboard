@@ -1,0 +1,508 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Otjang (옷장)</title>
+<!-- The page only READS from Supabase with the public (publishable/anon) key.
+     It never calls DART, KOSIS or data.go.kr: the Mac fetches, Supabase stores. -->
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
+<script src="https://cdn.jsdelivr.net/npm/chart.js@4"></script>
+<style>
+  :root {
+    --bg: #f4efe6; --panel: #fffdf8; --line: #e4dccd;
+    --ink: #2b2a27; --body: #5d594f; --mute: #8b8577;
+    --accent: #2f5d4a; --accent-soft: #dfe9e2;
+    --second: #c2683f; --kraft-ink: #5a4526;
+    --font: "Inter", "Apple SD Gothic Neo", "Noto Sans CJK KR", "Helvetica Neue", Arial, sans-serif;
+  }
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  html, body { height: 100%; background: var(--bg); }
+  body {
+    font-family: var(--font); color: var(--ink);
+    display: flex; flex-direction: column; height: 100dvh;
+    padding: 14px 16px 16px; gap: 12px; -webkit-text-size-adjust: 100%;
+  }
+
+  /* ---------- top bar ---------- */
+  .bar { display: flex; align-items: center; gap: 12px; flex: none; }
+  .mark {
+    width: 40px; height: 40px; border-radius: 10px; background: var(--accent); color: #fff;
+    font-weight: 700; font-size: 15px; display: grid; place-items: center; letter-spacing: -.5px;
+  }
+  .word { font-weight: 700; font-size: 21px; letter-spacing: -.4px; }
+  .search {
+    flex: 1; height: 44px; border-radius: 22px; background: var(--panel); border: 1px solid var(--line);
+    padding: 0 18px; font: inherit; font-size: 15px; color: var(--ink); outline: none; min-width: 0;
+  }
+  .search:focus { border-color: var(--accent); }
+  .search::placeholder { color: var(--mute); }
+  .chip {
+    height: 30px; padding: 0 12px; border-radius: 15px; font-size: 12px; font-weight: 600;
+    display: inline-flex; align-items: center; white-space: nowrap;
+    background: var(--accent-soft); color: var(--accent);
+  }
+
+  /* ---------- panels ---------- */
+  .grid { flex: 1; min-height: 0; display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.08fr); gap: 12px; }
+  .col { display: grid; gap: 12px; grid-template-rows: minmax(0, 1.55fr) minmax(0, 1fr); min-height: 0; }
+  .panel {
+    background: var(--panel); border: 1px solid var(--line); border-radius: 14px;
+    display: flex; flex-direction: column; min-height: 0; overflow: hidden;
+  }
+  .inner { flex: 1; min-height: 0; padding: 14px 16px 10px; display: flex; flex-direction: column; }
+  .panel h2 { font-size: 17px; font-weight: 700; letter-spacing: -.2px; }
+  .sub { font-size: 12px; color: var(--mute); margin-top: 2px; }
+  .head { display: flex; justify-content: space-between; align-items: flex-start; gap: 10px; flex: none; }
+  .legend { display: flex; gap: 12px; font-size: 12px; color: var(--body); font-weight: 600; padding-top: 3px; white-space: nowrap; }
+  .legend span { display: inline-flex; align-items: center; gap: 5px; }
+  .dot { width: 10px; height: 10px; border-radius: 50%; background: var(--accent); display: inline-block; }
+  .dia { width: 9px; height: 9px; background: var(--second); transform: rotate(45deg); display: inline-block; }
+
+  /* source tag at the foot of every panel */
+  .src {
+    flex: none; min-height: 30px; padding: 6px 16px; border-top: 1px dashed var(--line); background: #faf6ee;
+    font-size: 11.5px; color: var(--mute); display: flex; align-items: center; gap: 7px; line-height: 1.35;
+  }
+  .src b { color: var(--kraft-ink); font-weight: 700; white-space: nowrap; }
+  .hole { flex: none; width: 8px; height: 8px; border-radius: 50%; border: 1.5px solid var(--kraft-ink); }
+
+  /* an empty state always says why */
+  .empty { flex: 1; display: grid; place-items: center; text-align: center; color: var(--mute); font-size: 13.5px; padding: 12px; line-height: 1.5; }
+  .note { font-size: 12px; color: var(--mute); margin-top: 6px; flex: none; }
+
+  /* ---------- platforms panel ---------- */
+  .seg { display: inline-flex; border: 1px solid var(--line); border-radius: 18px; overflow: hidden; margin-top: 10px; flex: none; align-self: flex-start; }
+  .seg button {
+    height: 36px; padding: 0 14px; border: 0; background: transparent; font: inherit; font-size: 12.5px;
+    font-weight: 600; color: var(--body); cursor: pointer;
+  }
+  .seg button.on { background: var(--accent); color: #fff; }
+  .rows { margin: 6px -16px 0; flex: 1; min-height: 0; display: flex; flex-direction: column; overflow-y: auto; overflow-x: hidden; }
+  .row {
+    flex: 1; min-height: 58px; max-height: 104px; display: grid; grid-template-columns: 132px 1fr 76px 76px; align-items: center;
+    border-top: 1px solid var(--line); cursor: pointer; padding: 0 16px;
+    -webkit-tap-highlight-color: transparent;
+  }
+  .row:first-child { border-top: 0; }
+  .row.sel { background: linear-gradient(90deg, var(--accent-soft), transparent 70%); }
+  .bname { font-size: 15px; font-weight: 650; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .bcat { font-size: 11.5px; color: var(--mute); margin-top: 2px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .track { position: relative; height: 22px; margin: 0 14px 0 6px; }
+  .track::before { content: ""; position: absolute; left: 0; right: 0; top: 10px; height: 2px; background: var(--line); }
+  .link { position: absolute; top: 9px; height: 4px; background: #cfc6b3; border-radius: 2px; }
+  .m { position: absolute; top: 5px; width: 12px; height: 12px; margin-left: -6px; }
+  .m.a { border-radius: 50%; background: var(--accent); }
+  .m.z { background: var(--second); transform: rotate(45deg); width: 11px; height: 11px; top: 5.5px; }
+  .rk { font-size: 17px; font-weight: 700; text-align: right; font-variant-numeric: tabular-nums; line-height: 1.1; }
+  .rk.a { color: var(--accent); } .rk.z { color: var(--second); }
+  .rk small { display: block; font-size: 9.5px; font-weight: 600; color: var(--mute); letter-spacing: .4px; }
+  .rk em { display: block; font-style: normal; font-size: 10px; font-weight: 600; color: var(--mute); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .rk.none { font-size: 12px; color: var(--mute); font-weight: 600; }
+  .axis { display: grid; grid-template-columns: 132px 1fr 152px; font-size: 10.5px; color: var(--mute); margin-top: 4px; flex: none; }
+  .axis div:nth-child(2) { display: flex; justify-content: space-between; margin: 0 14px 0 6px; }
+
+  /* ---------- behind the brand ---------- */
+  .pick {
+    height: 44px; padding: 0 34px 0 14px; border-radius: 22px; border: 1px solid var(--line);
+    font: inherit; font-size: 14px; font-weight: 600; color: var(--ink); background: var(--panel);
+    -webkit-appearance: none; appearance: none; cursor: pointer; max-width: 55%;
+    background-image: linear-gradient(45deg, transparent 50%, var(--body) 50%), linear-gradient(135deg, var(--body) 50%, transparent 50%);
+    background-position: calc(100% - 18px) 19px, calc(100% - 13px) 19px; background-size: 5px 5px; background-repeat: no-repeat;
+  }
+  .owner { margin-top: 4px; font-size: 13.5px; color: var(--body); display: flex; align-items: center; gap: 8px; flex-wrap: wrap; flex: none; }
+  .owner b { color: var(--ink); font-weight: 650; }
+  .owner a { color: var(--accent); font-size: 12px; font-weight: 600; text-decoration: none; padding: 6px 0; }
+  .tagline { font-size: 10.5px; font-weight: 700; color: var(--second); border: 1px solid var(--second); border-radius: 4px; padding: 1px 5px; letter-spacing: .3px; }
+  .tagline.listed { color: var(--accent); border-color: var(--accent); }
+  .tiles { display: grid; grid-template-columns: 1.25fr 1fr 1fr; gap: 8px; margin-top: 10px; flex: none; }
+  .tile { background: var(--bg); border-radius: 10px; padding: 8px 12px; }
+  .tile .k { font-size: 11px; color: var(--mute); font-weight: 600; }
+  .tile .v { font-size: 26px; font-weight: 700; letter-spacing: -.6px; line-height: 1.15; font-variant-numeric: tabular-nums; }
+  .tile .v small { font-size: 12px; font-weight: 600; color: var(--body); margin-left: 2px; letter-spacing: 0; }
+  .tile .v.up { color: var(--accent); } .tile .v.down { color: var(--second); }
+  .chartbox { position: relative; flex: 1; min-height: 70px; margin-top: 8px; }
+  table.dart { width: 100%; border-collapse: collapse; margin-top: 6px; font-size: 12.5px; font-variant-numeric: tabular-nums; flex: none; }
+  table.dart th { font-size: 11px; color: var(--mute); font-weight: 600; text-align: right; padding: 3px 0; }
+  table.dart th:first-child, table.dart td:first-child { text-align: left; color: var(--body); font-weight: 600; }
+  table.dart td { text-align: right; padding: 3px 0; border-top: 1px solid var(--line); font-weight: 600; }
+  table.dart td.neg { color: var(--second); }
+
+  /* ---------- market ---------- */
+  .big { font-size: 19px; font-weight: 700; text-align: right; font-variant-numeric: tabular-nums; white-space: nowrap; }
+  .big small { font-size: 11.5px; color: var(--mute); margin-left: 3px; font-weight: 600; }
+  .big em { display: block; font-style: normal; font-size: 11.5px; font-weight: 600; color: var(--mute); }
+
+  /* narrow screens (phone, iPad portrait): stack the panels and let the page scroll */
+  @media (max-width: 860px) {
+    body { height: auto; min-height: 100dvh; }
+    .grid { display: block; }
+    .panel { margin-bottom: 12px; }
+    .col { display: block; }
+    .rows { overflow: visible; }
+    .chartbox { height: 180px; flex: none; }
+    .chip { display: none; }
+  }
+</style>
+</head>
+<body>
+
+<div class="bar">
+  <div class="mark">옷장</div>
+  <div class="word">Otjang</div>
+  <input class="search" id="search" type="search" placeholder="Search a brand (any brand on Musinsa or ZigZag)" autocomplete="off">
+  <div class="chip" id="chip">Loading…</div>
+</div>
+
+<div class="grid">
+
+  <!-- panel 1: platforms -->
+  <section class="panel">
+    <div class="inner">
+      <div class="head">
+        <div><h2>Platforms</h2><div class="sub" id="p1sub">Rank in category. Lower is better.</div></div>
+        <div class="legend"><span><i class="dot"></i>Musinsa</span><span><i class="dia"></i>ZigZag</span></div>
+      </div>
+      <div class="seg" id="mode">
+        <button data-mode="overall" class="on">Overall (전체)</button>
+        <button data-mode="best">Best category</button>
+      </div>
+      <div class="rows" id="rows"><div class="empty">Loading platform data…</div></div>
+      <div class="axis"><div></div><div><span>#1</span><span>#10</span><span>#100</span><span>#1,000</span></div><div></div></div>
+    </div>
+    <div class="src" id="src1"><i class="hole"></i><b>Platform data</b> <span>Musinsa, ZigZag</span></div>
+  </section>
+
+  <div class="col">
+
+    <!-- panel 2: behind the brand -->
+    <section class="panel">
+      <div class="inner" id="behind">
+        <div class="head">
+          <div><h2>Behind the brand</h2></div>
+          <select class="pick" id="pick" aria-label="Pick a brand"></select>
+        </div>
+        <div id="behindBody" style="flex:1;min-height:0;display:flex;flex-direction:column">
+          <div class="empty">Loading company data…</div>
+        </div>
+      </div>
+      <div class="src" id="src2"><i class="hole"></i><b>Official</b> <span>국민연금, DART</span></div>
+    </section>
+
+    <!-- panel 3: market -->
+    <section class="panel">
+      <div class="inner">
+        <div class="head">
+          <div><h2>Market</h2><div class="sub">Online clothing (의복) transactions, monthly</div></div>
+          <div class="big" id="marketBig"></div>
+        </div>
+        <div class="chartbox" id="marketBox"><canvas id="marketChart"></canvas></div>
+      </div>
+      <div class="src" id="src3"><i class="hole"></i><b>Official</b> <span>KOSIS 온라인쇼핑동향</span></div>
+    </section>
+
+  </div>
+</div>
+
+<script>
+// Public by design: this key can only SELECT (row-level security, PLAN.md §4).
+const SUPABASE_URL = "https://xtivnbpccwwdsrjhmjdj.supabase.co";
+const SUPABASE_PUBLIC_KEY = "sb_publishable_mp1sstB-BuLbLEoUXhBiTA_SX4fXrC9";
+const db = supabase.createClient(SUPABASE_URL, SUPABASE_PUBLIC_KEY);
+
+const COLOR = { accent: "#2f5d4a", soft: "#dfe9e2", bar: "#cfdcd3", line: "#e4dccd", mute: "#8b8577" };
+const SNAPSHOT_COLUMNS = "platform,captured_on,category,rank,brand_raw,brand_id";
+const state = { brands: [], snapshots: [], stats: [], market: [], mode: "overall",
+                selected: null, searchRows: null, charts: {} };
+
+// ---------- small helpers ----------
+const $ = (id) => document.getElementById(id);
+const dotDate = (iso) => (iso || "").replaceAll("-", ".");          // 2026-12-03 -> 2026.12.03
+const number = (n) => Number(n).toLocaleString("en-US");
+const eok = (n) => Number(n).toLocaleString("en-US", { minimumFractionDigits: 1, maximumFractionDigits: 1 });
+function el(tag, className, text) {                                   // text is always set safely
+  const node = document.createElement(tag);
+  if (className) node.className = className;
+  if (text !== undefined) node.textContent = text;
+  return node;
+}
+function setSource(id, label, text) {
+  const box = $(id); box.replaceChildren(el("i", "hole"), el("b", "", label), el("span", "", text));
+}
+function showEmpty(box, message) { box.replaceChildren(el("div", "empty", message)); }
+
+// ---------- panel 1: platforms ----------
+// One rank per platform for a set of snapshot rows, by the chosen mode:
+// "overall" = the platform's own 전체 list; "best" = the best rank in any category.
+function pickRank(rows, platform) {
+  const mine = rows.filter((r) => r.platform === platform);
+  if (!mine.length) return { rank: null, why: "not listed" };
+  if (state.mode === "overall") {
+    const overall = mine.find((r) => r.category === "전체");
+    return overall ? { rank: overall.rank, category: "전체" } : { rank: null, why: "not in 전체" };
+  }
+  const best = mine.reduce((a, b) => (b.rank < a.rank ? b : a));
+  return { rank: best.rank, category: best.category };
+}
+// Ranks run from 1 to over 1,000, so the track is logarithmic: #1, #10, #100, #1,000.
+const trackPosition = (rank) => Math.min(100, (Math.log10(rank) / 3) * 100);
+
+function rankCell(result, platform) {
+  const cell = el("div", "rk " + (platform === "musinsa" ? "a" : "z") + (result.rank ? "" : " none"));
+  cell.append(el("small", "", platform.toUpperCase()));
+  cell.append(document.createTextNode(result.rank ? "#" + number(result.rank) : result.why));
+  if (result.rank && state.mode === "best") cell.append(el("em", "", result.category));
+  return cell;
+}
+
+function platformRow(entry) {
+  const musinsa = pickRank(entry.rows, "musinsa"), zigzag = pickRank(entry.rows, "zigzag");
+  const row = el("div", "row" + (state.selected === entry.key ? " sel" : ""));
+  const name = el("div");
+  name.append(el("div", "bname", entry.name), el("div", "bcat", entry.caption));
+  const track = el("div", "track");
+  const positions = [musinsa, zigzag].filter((r) => r.rank).map((r) => trackPosition(r.rank));
+  if (positions.length === 2) {
+    const link = el("i", "link");
+    link.style.left = Math.min(...positions) + "%";
+    link.style.width = Math.abs(positions[0] - positions[1]) + "%";
+    track.append(link);
+  }
+  if (musinsa.rank) { const m = el("i", "m a"); m.style.left = trackPosition(musinsa.rank) + "%"; track.append(m); }
+  if (zigzag.rank) { const m = el("i", "m z"); m.style.left = trackPosition(zigzag.rank) + "%"; track.append(m); }
+  row.append(name, track, rankCell(musinsa, "musinsa"), rankCell(zigzag, "zigzag"));
+  row.addEventListener("click", () => select(entry.key));
+  return row;
+}
+
+// The rows to show: Otjang's own brands, or the search results (any platform brand).
+function platformEntries() {
+  if (state.searchRows) {
+    const byName = new Map();
+    for (const r of state.searchRows) {
+      if (!byName.has(r.brand_raw)) byName.set(r.brand_raw, []);
+      byName.get(r.brand_raw).push(r);
+    }
+    return [...byName.entries()].slice(0, 8).map(([raw, rows]) => {
+      const brand = state.brands.find((b) => b.id === rows[0].brand_id);
+      return { key: brand ? "b" + brand.id : "raw:" + raw, name: raw, rows,
+               caption: brand ? brand.name + " · " + brand.company_name : "company not mapped yet" };
+    });
+  }
+  return state.brands.map((b) => ({ key: "b" + b.id, name: b.name, caption: b.category || "",
+    rows: state.snapshots.filter((s) => s.brand_id === b.id) }));
+}
+
+function renderPlatforms() {
+  const entries = platformEntries();
+  const box = $("rows");
+  if (!entries.length) {
+    showEmpty(box, state.searchRows ? "No brand with that name in the Musinsa or ZigZag snapshots."
+                                    : "No brands loaded yet: run src/load_brands.py.");
+  } else {
+    box.replaceChildren(...entries.map(platformRow));
+  }
+  $("p1sub").textContent = state.mode === "overall"
+    ? "Rank in each platform's overall (전체) list. Lower is better."
+    : "Best rank in any category, with the category named. Lower is better.";
+}
+
+// ---------- panel 2: behind the brand ----------
+const statsFor = (brandId, source) => state.stats.filter((s) => s.brand_id === brandId && s.source === source);
+
+function renderBehind() {
+  const body = $("behindBody");
+  if (state.charts.members) { state.charts.members.destroy(); state.charts.members = null; }
+  if (state.selected && state.selected.startsWith("raw:")) {
+    $("pick").value = "";
+    showEmpty(body, "“" + state.selected.slice(4) + "” is on the platforms, but its operating company is not mapped yet. " +
+      "Otjang never guesses an owner: each brand is checked by hand before it is added.");
+    setSource("src2", "Official", "no company data: brand not in Otjang's hand-checked table");
+    return;
+  }
+  const brand = state.brands.find((b) => "b" + b.id === state.selected);
+  if (!brand) { showEmpty(body, "Pick a brand to see who operates it."); return; }
+  $("pick").value = String(brand.id);
+
+  const owner = el("div", "owner");
+  owner.append(document.createTextNode("Operated by "), el("b", "", brand.company_name),
+               el("span", "tagline" + (brand.is_listed ? " listed" : ""), brand.is_listed ? "LISTED" : "UNLISTED"));
+  if (brand.ownership_url) {
+    const link = el("a", "", "evidence ↗"); link.href = brand.ownership_url; link.target = "_blank"; link.rel = "noopener";
+    owner.append(link);
+  }
+  const parts = [owner];
+  const sources = [];
+
+  // 국민연금: members, joiners, leavers by month
+  const nps = statsFor(brand.id, "nps");
+  const months = [...new Set(nps.map((s) => s.period))].sort();
+  const value = (metric, month) => nps.find((s) => s.metric === metric && s.period === month)?.value;
+  if (months.length) {
+    const last = months[months.length - 1];
+    const tiles = el("div", "tiles");
+    const tile = (label, text, cls, unit) => {
+      const t = el("div", "tile"), v = el("div", "v" + (cls ? " " + cls : ""), text);
+      if (unit) v.append(el("small", "", unit));
+      t.append(el("div", "k", label), v); return t;
+    };
+    const joined = value("joined", last), left = value("left", last);
+    tiles.append(tile("Members · " + dotDate(last), number(value("members", last)), "", "명"),
+                 tile("Joined", joined == null ? "n/a" : "+" + number(joined), "up"),
+                 tile("Left", left == null ? "n/a" : "−" + number(left), "down"));
+    const chartBox = el("div", "chartbox"), canvas = el("canvas");
+    chartBox.append(canvas);
+    parts.push(tiles, chartBox);
+    sources.push("국민연금 members by month to " + dotDate(last) + ", fetched " + dotDate(nps[0].fetched_on));
+    queueMicrotask(() => drawMembers(canvas, months, months.map((m) => value("members", m))));
+  } else {
+    parts.push(el("div", "empty", "No 국민연금 headcount: " +
+      (brand.nps_workplace ? "no months returned for the matched workplace." : "workplace not matched yet.")));
+  }
+
+  // DART: key accounts in 억원, where the company files an annual report
+  const dart = statsFor(brand.id, "dart");
+  if (dart.length) {
+    const years = [...new Set(dart.map((s) => s.period))].sort();
+    const table = el("table", "dart"), head = el("tr");
+    head.append(el("th", "", "DART, 억원"), ...years.map((y) => el("th", "", "FY" + y)));
+    table.append(head);
+    for (const metric of ["매출액", "영업이익", "당기순이익"]) {
+      const tr = el("tr"); tr.append(el("td", "", metric));
+      for (const year of years) {
+        const stat = dart.find((s) => s.metric === metric && s.period === year);
+        const td = el("td", stat && stat.value < 0 ? "neg" : "", stat ? eok(stat.value) : "n/a");
+        tr.append(td);
+      }
+      table.append(tr);
+    }
+    parts.push(table);
+    sources.push("DART annual report FY" + years[years.length - 1] + ", fetched " + dotDate(dart[0].fetched_on));
+  } else {
+    parts.push(el("div", "note", "DART financials n/a: " + (brand.dart_corp_code
+      ? "the company files no annual report (사업보고서) with DART."
+      : "the company is not in DART's company list.")));
+  }
+
+  body.replaceChildren(...parts);
+  setSource("src2", "Official", (sources.join(" · ") || "no official figures") +
+    " · figures are for " + brand.company_name + ", not for the brand alone");
+}
+
+function drawMembers(canvas, months, values) {
+  state.charts.members = new Chart(canvas, {
+    type: "line",
+    data: { labels: months.map(dotDate), datasets: [{ data: values, borderColor: COLOR.accent,
+      backgroundColor: COLOR.soft, fill: true, borderWidth: 3, cubicInterpolationMode: "monotone",
+      pointRadius: values.map((_, i) => (i === values.length - 1 ? 5 : 0)), pointHitRadius: 18,
+      pointBackgroundColor: COLOR.accent }] },
+    options: chartOptions((v) => number(v) + "명"),
+  });
+}
+
+// ---------- panel 3: market ----------
+function renderMarket() {
+  const box = $("marketBox");
+  if (!state.market.length) {
+    showEmpty(box, "No market data yet: run src/load_kosis.py.");
+    return;
+  }
+  const rows = state.market.slice(-12), last = rows[rows.length - 1];
+  const yearAgo = state.market.find((r) => r.period === (Number(last.period.slice(0, 4)) - 1) + last.period.slice(4));
+  const big = $("marketBig");
+  big.replaceChildren(document.createTextNode(number(last.value)), el("small", "", last.unit));
+  const change = yearAgo ? ((last.value / yearAgo.value - 1) * 100) : null;
+  big.append(el("em", "", dotDate(last.period) + (change === null ? "" :
+    " · " + (change >= 0 ? "+" : "−") + Math.abs(change).toFixed(1) + "% vs " + dotDate(yearAgo.period))));
+  state.charts.market = new Chart($("marketChart"), {
+    type: "bar",
+    data: { labels: rows.map((r) => dotDate(r.period)), datasets: [{ data: rows.map((r) => r.value),
+      backgroundColor: rows.map((_, i) => (i === rows.length - 1 ? COLOR.accent : COLOR.bar)), borderRadius: 4 }] },
+    options: chartOptions((v) => number(v) + " " + last.unit),
+  });
+  setSource("src3", "Official", "KOSIS 온라인쇼핑동향 · table " + last.table_id + " · " + last.product_group +
+    " · unit " + last.unit + " as published · fetched " + dotDate(last.fetched_on) + " · market total, not one brand");
+}
+
+// Shared chart look: quiet axes, first and last month labelled, tap for a value.
+function chartOptions(formatValue) {
+  return {
+    responsive: true, maintainAspectRatio: false, animation: false,
+    plugins: { legend: { display: false },
+      tooltip: { displayColors: false, callbacks: { label: (ctx) => formatValue(ctx.parsed.y) } } },
+    interaction: { mode: "index", intersect: false },
+    scales: {
+      x: { grid: { display: false }, border: { color: COLOR.line },
+           ticks: { color: COLOR.mute, font: { size: 10.5 }, maxRotation: 0, autoSkip: false,
+                    callback(value, index, ticks) { return index === 0 || index === ticks.length - 1 ? this.getLabelForValue(value) : ""; } } },
+      y: { grace: "12%", grid: { color: COLOR.line }, border: { display: false },
+           ticks: { color: COLOR.mute, font: { size: 10.5 }, maxTicksLimit: 4,
+                    callback: (v) => Number(v).toLocaleString("en-US", { notation: "compact" }) } },
+    },
+  };
+}
+
+// ---------- interactions ----------
+function select(key) { state.selected = key; renderPlatforms(); renderBehind(); }
+
+$("mode").addEventListener("click", (event) => {
+  const button = event.target.closest("button"); if (!button) return;
+  state.mode = button.dataset.mode;
+  for (const b of $("mode").children) b.classList.toggle("on", b === button);
+  renderPlatforms();
+});
+$("pick").addEventListener("change", (event) => { if (event.target.value) select("b" + event.target.value); });
+
+// Search looks through every brand in the platform snapshots, not only Otjang's six.
+let searchTimer;
+$("search").addEventListener("input", (event) => {
+  clearTimeout(searchTimer);
+  const text = event.target.value.trim();
+  searchTimer = setTimeout(async () => {
+    if (!text) { state.searchRows = null; renderPlatforms(); return; }
+    const known = state.brands.filter((b) => [b.name, ...(b.aliases || [])]
+      .some((n) => n.toLowerCase().includes(text.toLowerCase()))).map((b) => b.id);
+    const pattern = "%" + text.replace(/[%_,()]/g, " ") + "%";
+    let query = db.from("platform_snapshots").select(SNAPSHOT_COLUMNS).order("rank").limit(400);
+    query = known.length ? query.or("brand_raw.ilike." + pattern + ",brand_id.in.(" + known.join(",") + ")")
+                         : query.ilike("brand_raw", pattern);
+    const { data, error } = await query;
+    if ($("search").value.trim() !== text) return;               // a newer search is already running
+    if (error) { showEmpty($("rows"), "Search failed: could not read from Supabase."); return; }
+    state.searchRows = data; renderPlatforms();
+  }, 250);
+});
+
+// ---------- load ----------
+async function load() {
+  const [brands, snapshots, stats, market] = await Promise.all([
+    db.from("brands").select("*").order("id"),
+    db.from("platform_snapshots").select(SNAPSHOT_COLUMNS).not("brand_id", "is", null),
+    db.from("company_stats").select("brand_id,source,metric,period,value,unit,fetched_on").limit(1000),
+    db.from("market_stats").select("*").order("period"),
+  ]);
+  const failed = [brands, snapshots, stats, market].find((r) => r.error);
+  if (failed) {
+    const message = "Could not load data from Supabase. Check the connection and reload.";
+    showEmpty($("rows"), message); showEmpty($("behindBody"), message); showEmpty($("marketBox"), message);
+    $("chip").textContent = "Offline";
+    return;
+  }
+  Object.assign(state, { brands: brands.data, snapshots: snapshots.data, stats: stats.data, market: market.data });
+
+  const pick = $("pick");
+  pick.replaceChildren(Object.assign(el("option", "", "Pick a brand"), { value: "" }),
+    ...state.brands.map((b) => Object.assign(el("option", "", b.name), { value: String(b.id) })));
+
+  const captured = (platform) => dotDate(state.snapshots.find((s) => s.platform === platform)?.captured_on) || "not collected";
+  setSource("src1", "Platform data", "Musinsa captured " + captured("musinsa") +
+    " (a brand's rank = its best-placed product) · ZigZag captured " + captured("zigzag") + " · not official");
+  $("chip").textContent = "Live from Supabase";
+
+  state.selected = state.brands.length ? "b" + state.brands[0].id : null;
+  renderPlatforms(); renderBehind(); renderMarket();
+}
+load();
+</script>
+</body>
+</html>
