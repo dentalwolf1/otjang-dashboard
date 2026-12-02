@@ -212,7 +212,7 @@ const db = supabase.createClient(SUPABASE_URL, SUPABASE_PUBLIC_KEY);
 
 const COLOR = { accent: "#2f5d4a", soft: "#dfe9e2", bar: "#cfdcd3", line: "#e4dccd", mute: "#8b8577" };
 const SNAPSHOT_COLUMNS = "platform,captured_on,category,rank,brand_raw,brand_id";
-const state = { brands: [], snapshots: [], stats: [], market: [], mode: "overall",
+const state = { brands: [], snapshots: [], statsByBrand: {}, market: [], mode: "overall",
                 selected: null, searchRows: null, charts: {} };
 
 // ---------- small helpers ----------
@@ -290,7 +290,7 @@ function platformEntries() {
     });
   }
   return state.brands.map((b) => ({ key: "b" + b.id, name: b.name,
-    caption: b.checked_on ? (b.category || "") : "auto-matched by name",
+    caption: b.checked_on ? (b.category || b.company_name || "") : "auto-matched by name",
     rows: state.snapshots.filter((s) => s.brand_id === b.id) }));
 }
 
@@ -309,7 +309,17 @@ function renderPlatforms() {
 }
 
 // ---------- panel 2: behind the brand ----------
-const statsFor = (brandId, source) => state.stats.filter((s) => s.brand_id === brandId && s.source === source);
+const statsFor = (brandId, source) => (state.statsByBrand[brandId] || []).filter((s) => s.source === source);
+
+// Company figures are read one brand at a time, when the brand is picked,
+// so the page never runs into Supabase's 1,000-row limit as brands are added.
+async function loadStats(brandId) {
+  const { data, error } = await db.from("company_stats")
+    .select("source,metric,period,value,unit,fetched_on").eq("brand_id", brandId);
+  if (error) { showEmpty($("behindBody"), "Could not load company data from Supabase."); return; }
+  state.statsByBrand[brandId] = data;
+  if (state.selected === "b" + brandId) renderBehind();
+}
 
 function renderBehind() {
   const body = $("behindBody");
@@ -324,6 +334,11 @@ function renderBehind() {
   const brand = state.brands.find((b) => "b" + b.id === state.selected);
   if (!brand) { showEmpty(body, "Pick a brand to see who operates it."); return; }
   $("pick").value = String(brand.id);
+  if (!state.statsByBrand[brand.id]) {
+    showEmpty(body, "Loading company data…");
+    loadStats(brand.id);
+    return;
+  }
 
   const owner = el("div", "owner");
   owner.append(document.createTextNode("Operated by "), el("b", "", brand.company_name),
@@ -479,20 +494,19 @@ $("search").addEventListener("input", (event) => {
 
 // ---------- load ----------
 async function load() {
-  const [brands, snapshots, stats, market] = await Promise.all([
+  const [brands, snapshots, market] = await Promise.all([
     db.from("brands").select("*").order("id"),
     db.from("platform_snapshots").select(SNAPSHOT_COLUMNS).not("brand_id", "is", null),
-    db.from("company_stats").select("brand_id,source,metric,period,value,unit,fetched_on").limit(1000),
     db.from("market_stats").select("*").order("period"),
   ]);
-  const failed = [brands, snapshots, stats, market].find((r) => r.error);
+  const failed = [brands, snapshots, market].find((r) => r.error);
   if (failed) {
     const message = "Could not load data from Supabase. Check the connection and reload.";
     showEmpty($("rows"), message); showEmpty($("behindBody"), message); showEmpty($("marketBox"), message);
     $("chip").textContent = "Offline";
     return;
   }
-  Object.assign(state, { brands: brands.data, snapshots: snapshots.data, stats: stats.data, market: market.data });
+  Object.assign(state, { brands: brands.data, snapshots: snapshots.data, market: market.data });
 
   const pick = $("pick");
   pick.replaceChildren(Object.assign(el("option", "", "Pick a brand"), { value: "" }),
