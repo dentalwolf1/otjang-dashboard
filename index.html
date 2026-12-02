@@ -289,7 +289,8 @@ function platformEntries() {
                caption: brand ? brand.name + " · " + brand.company_name : "company not mapped yet" };
     });
   }
-  return state.brands.map((b) => ({ key: "b" + b.id, name: b.name, caption: b.category || "",
+  return state.brands.map((b) => ({ key: "b" + b.id, name: b.name,
+    caption: b.checked_on ? (b.category || "") : "auto-matched by name",
     rows: state.snapshots.filter((s) => s.brand_id === b.id) }));
 }
 
@@ -327,6 +328,8 @@ function renderBehind() {
   const owner = el("div", "owner");
   owner.append(document.createTextNode("Operated by "), el("b", "", brand.company_name),
                el("span", "tagline" + (brand.is_listed ? " listed" : ""), brand.is_listed ? "LISTED" : "UNLISTED"));
+  // A brand without a check date was matched to its company by name only.
+  if (!brand.checked_on) owner.append(el("span", "tagline", "AUTO-MATCHED BY NAME, NOT HAND-CHECKED"));
   if (brand.ownership_url) {
     const link = el("a", "", "evidence ↗"); link.href = brand.ownership_url; link.target = "_blank"; link.rel = "noopener";
     owner.append(link);
@@ -386,7 +389,8 @@ function renderBehind() {
 
   body.replaceChildren(...parts);
   setSource("src2", "Official", (sources.join(" · ") || "no official figures") +
-    " · figures are for " + brand.company_name + ", not for the brand alone");
+    " · figures are for " + brand.company_name + ", not for the brand alone" +
+    (brand.checked_on ? "" : " · company auto-matched by name, not hand-checked"));
 }
 
 function drawMembers(canvas, months, values) {
@@ -437,7 +441,7 @@ function chartOptions(formatValue) {
                     callback(value, index, ticks) { return index === 0 || index === ticks.length - 1 ? this.getLabelForValue(value) : ""; } } },
       y: { grace: "12%", grid: { color: COLOR.line }, border: { display: false },
            ticks: { color: COLOR.mute, font: { size: 10.5 }, maxTicksLimit: 4,
-                    callback: (v) => Number(v).toLocaleString("en-US", { notation: "compact" }) } },
+                    callback: (v) => (Math.abs(v) < 100000 ? number(v) : Number(v).toLocaleString("en-US", { notation: "compact" })) } },
     },
   };
 }
